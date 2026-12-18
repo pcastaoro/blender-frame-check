@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        start: [0, 8, 16, 24]
+        start: [0, 2, 4, 6]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -32,14 +32,14 @@ jobs:
       - name: Get encrypted test fixtures
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download test-input -p input.bin
+        run: gh release download regression-private -p stage.bin
       - name: Compare and encrypt
         env:
           FIXTURE_KEY: ${{ secrets.FIXTURE_KEY }}
           FIRST: ${{ matrix.start }}
-        run: /usr/bin/python3 check.py input.bin "result-$FIRST.bin" --blender /tmp/blender/blender --first "$FIRST" --count 8
+        run: /usr/bin/python3 check.py stage.bin "result-$FIRST.bin" --blender /tmp/blender/blender --first "$FIRST" --count 2
       - name: Return encrypted report
         env:
           GH_TOKEN: ${{ github.token }}
           FIRST: ${{ matrix.start }}
-        run: gh release upload test-input "result-$FIRST.bin"
+        run: gh release upload regression-private "result-$FIRST.bin"
