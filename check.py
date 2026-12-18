@@ -18,7 +18,7 @@ from PIL import Image, ImageChops, ImageStat
 
 def open_archive(blob, cipher):
     data = cipher.decrypt(blob[:12], blob[12:], b"input-v1")
-    return tarfile.open(fileobj=io.BytesIO(data), mode="r|xz")
+    return tarfile.open(fileobj=io.BytesIO(data), mode="r:xz")
 
 
 def seal(data, cipher, context):
