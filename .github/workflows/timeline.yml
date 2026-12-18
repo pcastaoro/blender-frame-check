@@ -1,0 +1,35 @@
+name: Timeline regression
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.event.repository.private == false && github.actor == github.repository_owner && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch comparator
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Install runtime
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends python3-opencv python3-numpy python3-cryptography python3-pil ffmpeg
+      - name: Get encrypted test fixtures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download regression-private -p 'part-*.bin'
+          cat part-*.bin > timeline.bin
+      - name: Compare and encrypt
+        env:
+          FIXTURE_KEY: ${{ secrets.FIXTURE_KEY }}
+        run: /usr/bin/python3 timeline.py timeline.bin output.bin
+      - name: Return encrypted report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload regression-private output.bin
