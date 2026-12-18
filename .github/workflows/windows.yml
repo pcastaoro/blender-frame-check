@@ -1,6 +1,11 @@
 name: Windows timeline regression
 on:
   workflow_dispatch:
+    inputs:
+      remux_only:
+        description: Verify a previous encrypted encoder result
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -26,7 +31,18 @@ jobs:
           if ((Get-FileHash runtime.zip).Hash -ne '759d0a9831c436a0eb331ad36f236c06cb04aaa0005da46571f0e9d3d9206f6b') {throw 'runtime digest'}
           Expand-Archive runtime.zip -DestinationPath runtime
           (Resolve-Path runtime/ffmpeg-9.0.2-full_build/bin).Path >> $env:GITHUB_PATH
+      - name: Get encrypted encoder result
+        if: inputs.remux_only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download regression-private -p windows.bin -p digest.bin
+      - name: Check remux
+        if: inputs.remux_only
+        env:
+          FIXTURE_KEY: ${{ secrets.FIXTURE_KEY }}
+        run: python timeline.py --remux windows.bin verified.bin digest.bin
       - name: Get encrypted test fixtures
+        if: '${{ !inputs.remux_only }}'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -34,6 +50,7 @@ jobs:
           if ($LASTEXITCODE) {throw 'fixture download'}
           python -c "import glob,shutil; out=open('timeline.bin','wb'); [shutil.copyfileobj(open(f,'rb'),out) for f in sorted(glob.glob('part-*.bin'))]; out.close()"
       - name: Compare and encrypt
+        if: '${{ !inputs.remux_only }}'
         env:
           FIXTURE_KEY: ${{ secrets.FIXTURE_KEY }}
         run: python timeline.py timeline.bin verified.bin tags.bin digest.bin

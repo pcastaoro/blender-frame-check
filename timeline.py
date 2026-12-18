@@ -94,6 +94,42 @@ def validate(spec, output):
     return streams
 
 
+def remux(output, reference, cipher, different):
+    # Remux from the actual encoded track time bases, without re-encoding.
+    normalized = output.with_name("normalized.mp4")
+    sp.run(["ffmpeg", "-v", "error", "-i", output, "-map", "0", "-c", "copy",
+            "-movflags", "+faststart", normalized], check=True)
+    output = normalized
+    blob = reference.read_bytes()
+    expected = cipher.decrypt(blob[:12], blob[12:], b"digest-v1").decode("ascii")
+    if different or hashlib.sha256(output.read_bytes()).hexdigest() != expected:
+        raise ValueError("Reference mismatch")
+    print("All raw frames and the complete container match the reference.")
+    return output
+
+
+def verify_container(source, destination, reference):
+    """Test packet-preserving remux independently from encoder variability."""
+    cipher = AESGCM(base64.b64decode(os.environ.pop("FIXTURE_KEY"), validate=True))
+    data = source.read_bytes()
+    clear = cipher.decrypt(data[:12], data[12:], b"timeline-result-v1")
+    result = io.BytesIO()
+    with tempfile.TemporaryDirectory() as work:
+        source_mp4 = Path(work) / "encoded.mp4"
+        with zipfile.ZipFile(io.BytesIO(clear)) as bundle:
+            source_mp4.write_bytes(bundle.read("result.mp4"))
+            metrics = json.loads(bundle.read("metrics.json"))
+        if hashlib.sha256(source_mp4.read_bytes()).hexdigest() != metrics["sha256"]:
+            raise ValueError("Invalid input report")
+        output = remux(source_mp4, reference, cipher, metrics["different"])
+        sp.run(["ffmpeg", "-v", "error", "-xerror", "-i", output, "-f", "null", "-"], check=True)
+        metrics["sha256"] = hashlib.sha256(output.read_bytes()).hexdigest()
+        with zipfile.ZipFile(result, "w") as archive:
+            archive.write(output, "result.mp4")
+            archive.writestr("metrics.json", json.dumps(metrics, indent=2))
+    destination.write_bytes(seal(result.getvalue(), cipher, b"timeline-result-v1"))
+
+
 def main(source, destination, tags=None, reference=None):
     cv2.setNumThreads(2)
     cipher = AESGCM(base64.b64decode(os.environ.pop("FIXTURE_KEY"), validate=True))
@@ -111,16 +147,7 @@ def main(source, destination, tags=None, reference=None):
             audio.write_bytes(bundle.read("audio.m4a"))
             different = encode(bundle, spec, audio, output)
         if reference:
-            # Remux from the actual encoded track time bases, without re-encoding.
-            normalized = Path(work) / "normalized.mp4"
-            sp.run(["ffmpeg", "-v", "error", "-i", output, "-map", "0", "-c", "copy",
-                    "-movflags", "+faststart", normalized], check=True)
-            output = normalized
-            blob = reference.read_bytes()
-            expected = cipher.decrypt(blob[:12], blob[12:], b"digest-v1").decode("ascii")
-            if different or hashlib.sha256(output.read_bytes()).hexdigest() != expected:
-                raise ValueError("Reference mismatch")
-            print("All raw frames and the complete container match the reference.")
+            output = remux(output, reference, cipher, different)
         streams = validate(spec, output)
         metrics = dict(streams=streams, different=different, opencv=cv2.__version__,
                        sha256=hashlib.sha256(output.read_bytes()).hexdigest())
@@ -132,4 +159,7 @@ def main(source, destination, tags=None, reference=None):
 
 
 if __name__ == "__main__":
-    main(*map(Path, sys.argv[1:]))
+    if sys.argv[1:2] == ["--remux"]:
+        verify_container(*map(Path, sys.argv[2:]))
+    else:
+        main(*map(Path, sys.argv[1:]))
