@@ -58,6 +58,10 @@ def encode(bundle, spec, audio, output):
            "-bufsize", "33M", "-threads", "8", "-color_primaries", "bt709",
            "-color_trc", "bt709", "-colorspace", "bt709", "-c:a", "copy",
            "-movflags", "+faststart", str(output)]
+    for key, value in spec.get("tags", {}).items():
+        if key not in ("title", "artist") or not isinstance(value, str):
+            raise ValueError("Invalid metadata")
+        cmd[-1:-1] = ["-metadata", f"{key}={value}"]
     different = []
     with sp.Popen(cmd, stdin=sp.PIPE, stderr=sp.DEVNULL) as proc:
         for i, frame in enumerate(spec["frames"]):
@@ -90,7 +94,7 @@ def validate(spec, output):
     return streams
 
 
-def main(source, destination):
+def main(source, destination, tags=None):
     cv2.setNumThreads(2)
     cipher = AESGCM(base64.b64decode(os.environ.pop("FIXTURE_KEY"), validate=True))
     data = source.read_bytes()
@@ -101,6 +105,9 @@ def main(source, destination):
         audio, output = (Path(work) / name for name in ("track.m4a", "result.mp4"))
         with zipfile.ZipFile(io.BytesIO(clear)) as bundle:
             spec = json.loads(bundle.read("timeline.json"))
+            if tags:
+                blob = tags.read_bytes()
+                spec["tags"] = json.loads(cipher.decrypt(blob[:12], blob[12:], b"tags-v1"))
             audio.write_bytes(bundle.read("audio.m4a"))
             different = encode(bundle, spec, audio, output)
         streams = validate(spec, output)
@@ -114,4 +121,4 @@ def main(source, destination):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]))
+    main(*map(Path, sys.argv[1:]))

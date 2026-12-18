@@ -1,0 +1,43 @@
+name: Windows timeline regression
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.event.repository.private == false && github.actor == github.repository_owner && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 18
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch comparator
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Install runtime
+        run: |
+          python -m pip install --only-binary=:all: --disable-pip-version-check opencv-python-headless==5.0.0.93 numpy==2.5.4 Pillow==13.0.0 cryptography
+          if ($LASTEXITCODE) {throw 'dependency failure'}
+          curl.exe -fsSL --retry 3 -o runtime.zip https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-full_build.zip
+          if ((Get-FileHash runtime.zip).Hash -ne '759d0a9831c436a0eb331ad36f236c06cb04aaa0005da46571f0e9d3d9206f6b') {throw 'runtime digest'}
+          Expand-Archive runtime.zip -DestinationPath runtime
+          (Resolve-Path runtime/ffmpeg-9.0.2-full_build/bin).Path >> $env:GITHUB_PATH
+      - name: Get encrypted test fixtures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download regression-private -p 'part-*.bin' -p tags.bin
+          if ($LASTEXITCODE) {throw 'fixture download'}
+          python -c "import glob,shutil; out=open('timeline.bin','wb'); [shutil.copyfileobj(open(f,'rb'),out) for f in sorted(glob.glob('part-*.bin'))]; out.close()"
+      - name: Compare and encrypt
+        env:
+          FIXTURE_KEY: ${{ secrets.FIXTURE_KEY }}
+        run: python timeline.py timeline.bin windows.bin tags.bin
+      - name: Return encrypted report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload regression-private windows.bin
