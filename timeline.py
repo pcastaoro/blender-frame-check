@@ -94,7 +94,7 @@ def validate(spec, output):
     return streams
 
 
-def main(source, destination, tags=None):
+def main(source, destination, tags=None, reference=None):
     cv2.setNumThreads(2)
     cipher = AESGCM(base64.b64decode(os.environ.pop("FIXTURE_KEY"), validate=True))
     data = source.read_bytes()
@@ -110,6 +110,17 @@ def main(source, destination, tags=None):
                 spec["tags"] = json.loads(cipher.decrypt(blob[:12], blob[12:], b"tags-v1"))
             audio.write_bytes(bundle.read("audio.m4a"))
             different = encode(bundle, spec, audio, output)
+        if reference:
+            # Remux from the actual encoded track time bases, without re-encoding.
+            normalized = Path(work) / "normalized.mp4"
+            sp.run(["ffmpeg", "-v", "error", "-i", output, "-map", "0", "-c", "copy",
+                    "-movflags", "+faststart", normalized], check=True)
+            output = normalized
+            blob = reference.read_bytes()
+            expected = cipher.decrypt(blob[:12], blob[12:], b"digest-v1").decode("ascii")
+            if different or hashlib.sha256(output.read_bytes()).hexdigest() != expected:
+                raise ValueError("Reference mismatch")
+            print("All raw frames and the complete container match the reference.")
         streams = validate(spec, output)
         metrics = dict(streams=streams, different=different, opencv=cv2.__version__,
                        sha256=hashlib.sha256(output.read_bytes()).hexdigest())

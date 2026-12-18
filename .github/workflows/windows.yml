@@ -30,14 +30,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download regression-private -p 'part-*.bin' -p tags.bin
+          gh release download regression-private -p 'part-*.bin' -p tags.bin -p digest.bin
           if ($LASTEXITCODE) {throw 'fixture download'}
           python -c "import glob,shutil; out=open('timeline.bin','wb'); [shutil.copyfileobj(open(f,'rb'),out) for f in sorted(glob.glob('part-*.bin'))]; out.close()"
       - name: Compare and encrypt
         env:
           FIXTURE_KEY: ${{ secrets.FIXTURE_KEY }}
-        run: python timeline.py timeline.bin windows.bin tags.bin
+        run: python timeline.py timeline.bin verified.bin tags.bin digest.bin
       - name: Return encrypted report
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload regression-private windows.bin
+        run: gh release upload regression-private verified.bin
